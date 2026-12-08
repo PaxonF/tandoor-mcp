@@ -290,6 +290,8 @@ pub struct Food {
     pub food_onhand: bool,
     #[serde(default)]
     pub substitute_onhand: bool,
+    #[serde(default)]
+    pub ignore_shopping: bool,
     pub supermarket_category: Option<serde_json::Value>,
     pub inherit_fields: Vec<InheritField>,
     pub properties: Vec<FoodProperty>,
