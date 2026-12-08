@@ -5248,33 +5248,20 @@ impl TandoorMcpServer {
         let scale = servings as f64 / base_servings as f64;
         let include_on_hand = params.include_on_hand.unwrap_or(false);
 
-        let mut ingredient_ids = Vec::new();
-        let mut adding = Vec::new();
-        let mut skipped_on_hand: Vec<String> = Vec::new();
-        for step in ordered_steps(&recipe.steps) {
-            for ing in &step.ingredients {
-                let Some(food) = ing.food.as_ref() else {
-                    continue;
-                };
-                if ing.is_header {
-                    continue;
-                }
-                if food.food_onhand && !include_on_hand {
-                    if !skipped_on_hand.contains(&food.name) {
-                        skipped_on_hand.push(food.name.clone());
-                    }
-                    continue;
-                }
-                ingredient_ids.push(ing.id);
-                adding.push(json!({
-                    "food": food.name,
+        let (ingredients, skipped_on_hand) =
+            crate::client::client::shopping_ingredients(&recipe, include_on_hand);
+        let adding: Vec<_> = ingredients
+            .iter()
+            .map(|ing| {
+                json!({
+                    "food": ing.food.as_ref().map(|f| &f.name),
                     "amount": if ing.no_amount { None } else { Some((ing.amount * scale * 100.0).round() / 100.0) },
                     "unit": ing.unit.as_ref().map(|u| &u.name)
-                }));
-            }
-        }
+                })
+            })
+            .collect();
 
-        if ingredient_ids.is_empty() {
+        if ingredients.is_empty() {
             return Ok(CallToolResult::success(vec![Content::text(
                 serde_json::to_string_pretty(&json!({
                     "recipe": recipe.name,
@@ -5291,7 +5278,7 @@ impl TandoorMcpServer {
         }
 
         if let Err(e) = client
-            .add_recipe_to_shopping_list(recipe.id, servings, &ingredient_ids)
+            .add_recipe_to_shopping_list(&recipe, servings as f64, None, &ingredients)
             .await
         {
             return fail(e.to_string());
@@ -5305,7 +5292,7 @@ impl TandoorMcpServer {
                 "skipped_on_hand": skipped_on_hand,
                 "message": format!(
                     "Added {} ingredients from {} ({} skipped as on hand)",
-                    ingredient_ids.len(),
+                    ingredients.len(),
                     recipe.name,
                     skipped_on_hand.len()
                 )

@@ -484,59 +484,65 @@ impl TandoorClient {
         Ok(())
     }
 
-    /// Add a recipe to the shopping list through Tandoor's recipe shopping endpoint, so
-    /// entries are linked to the recipe and scaled to `servings`. Only the given
-    /// ingredient IDs are added (must be non-empty: an empty list adds everything).
+    /// Add a recipe to the shopping list as one recipe group, scaled to `servings`
+    /// and linked to `meal_plan_id` if given. Builds the group and its entries directly
+    /// because Tandoor's `recipe/{id}/shopping/` endpoint returns 500 since 2.7.6.
     pub async fn add_recipe_to_shopping_list(
         &self,
-        recipe_id: i32,
-        servings: i32,
-        ingredient_ids: &[i32],
+        recipe: &Recipe,
+        servings: f64,
+        meal_plan_id: Option<i32>,
+        ingredients: &[&StepIngredient],
     ) -> Result<()> {
-        anyhow::ensure!(!ingredient_ids.is_empty(), "No ingredients to add");
-        let auth_header = self.get_auth_header()?;
-        let url = format!("{}/api/recipe/{}/shopping/", self.base_url, recipe_id);
+        anyhow::ensure!(!ingredients.is_empty(), "No ingredients to add");
+        let mut group = serde_json::json!({
+            "name": recipe.name,
+            "recipe": recipe.id,
+            "servings": servings
+        });
+        // Tandoor returns 500 for `"mealplan": null`, so only send it when set
+        if let Some(id) = meal_plan_id {
+            group["mealplan"] = id.into();
+        }
+        let group = self.api_create("shopping-list-recipe", group).await?;
+        let group_id = group["id"]
+            .as_i64()
+            .ok_or_else(|| anyhow::anyhow!("Tandoor returned no shopping list recipe ID"))?;
 
-        let response = self
-            .client
-            .put(&url)
-            .header("Authorization", auth_header)
-            .json(&serde_json::json!({"servings": servings, "ingredients": ingredient_ids}))
-            .send()
-            .await
-            .map_err(|e| anyhow::anyhow!("Failed to connect to Tandoor API: {e}"))?;
-
-        let status = response.status();
-        if !status.is_success() {
-            let error_body = response.text().await.unwrap_or_default();
-            anyhow::bail!("Failed to add recipe to shopping list: {status} - {error_body}");
+        let scale = servings / recipe.servings.unwrap_or(1).max(1) as f64;
+        for ing in ingredients {
+            let Some(food) = &ing.food else { continue };
+            let entry = serde_json::json!({
+                "list_recipe": group_id,
+                "ingredient": ing.id,
+                "food": food.id,
+                "unit": ing.unit.as_ref().map(|u| serde_json::json!({"name": u.name})),
+                "amount": ing.amount * scale
+            });
+            if let Err(e) = self.api_create("shopping-list-entry", entry).await {
+                // Don't leave a half-filled group behind
+                let _ = self.api_delete("shopping-list-recipe", group_id).await;
+                return Err(e);
+            }
         }
         Ok(())
     }
 
-    /// Add a meal plan's recipe to the shopping list the way Tandoor does when the
-    /// plan is created with `addshopping`: the entries are linked to the plan.
+    /// Add a meal plan's recipe to the shopping list, linked to the plan, skipping
+    /// pantry items.
     pub async fn add_meal_plan_to_shopping(
         &self,
         recipe_id: i32,
         meal_plan_id: i32,
         servings: f64,
     ) -> Result<()> {
-        let auth_header = self.get_auth_header()?;
-        let url = format!("{}/api/recipe/{}/shopping/", self.base_url, recipe_id);
-
-        // Tandoor only resolves `mealplan` to a plan when it is an object
-        let response = self
-            .client
-            .put(&url)
-            .header("Authorization", auth_header)
-            .json(&serde_json::json!({"mealplan": {"id": meal_plan_id}, "servings": servings}))
-            .send()
+        let recipe = self.get_recipe(recipe_id).await?;
+        let (ingredients, _) = shopping_ingredients(&recipe, false);
+        if ingredients.is_empty() {
+            return Ok(());
+        }
+        self.add_recipe_to_shopping_list(&recipe, servings, Some(meal_plan_id), &ingredients)
             .await
-            .map_err(|e| anyhow::anyhow!("Failed to connect to Tandoor API: {e}"))?;
-
-        error_for_status(response, "Failed to add meal plan to shopping list").await?;
-        Ok(())
     }
 
     pub async fn update_food_availability(&self, food_id: i32, available: bool) -> Result<Food> {
@@ -1685,4 +1691,30 @@ pub fn image_extension(bytes: &[u8]) -> Option<&'static str> {
         [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("webp"),
         _ => None,
     }
+}
+
+/// The ingredients of `recipe` that belong on a shopping list, in recipe order, and
+/// the names of foods skipped as on hand (unless `include_on_hand`).
+pub fn shopping_ingredients(
+    recipe: &Recipe,
+    include_on_hand: bool,
+) -> (Vec<&StepIngredient>, Vec<String>) {
+    let mut steps: Vec<_> = recipe.steps.iter().collect();
+    steps.sort_by_key(|s| (s.order, s.id));
+    let mut ingredients = Vec::new();
+    let mut skipped_on_hand: Vec<String> = Vec::new();
+    for ing in steps.into_iter().flat_map(|s| &s.ingredients) {
+        let Some(food) = &ing.food else { continue };
+        if ing.is_header || food.ignore_shopping {
+            continue;
+        }
+        if food.food_onhand && !include_on_hand {
+            if !skipped_on_hand.contains(&food.name) {
+                skipped_on_hand.push(food.name.clone());
+            }
+            continue;
+        }
+        ingredients.push(ing);
+    }
+    (ingredients, skipped_on_hand)
 }
