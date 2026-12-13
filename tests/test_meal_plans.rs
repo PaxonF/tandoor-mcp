@@ -58,8 +58,8 @@ async fn test_meal_plan_lifecycle() {
         })
         .await
         .expect("create meal plan");
-    assert_eq!(created.date(), "2031-01-15");
-    assert_eq!(created.end_date(), "2031-01-16");
+    assert_eq!(created.date(), date("2031-01-15"));
+    assert_eq!(created.end_date(), Some(date("2031-01-16")));
     assert_eq!(created.servings, 2.5);
 
     let listed = env
@@ -82,8 +82,8 @@ async fn test_meal_plan_lifecycle() {
         )
         .await
         .expect("update meal plan");
-    assert_eq!(updated.date(), "2031-01-20");
-    assert_eq!(updated.end_date(), "2031-01-20");
+    assert_eq!(updated.date(), date("2031-01-20"));
+    assert_eq!(updated.end_date(), None);
 
     env.client
         .delete_meal_plan(created.id)
@@ -211,7 +211,7 @@ async fn test_meal_plan_shopping_list_link() {
         .expect("create meal plan without addshopping");
     assert!(!manual.shopping);
     env.client
-        .add_meal_plan_to_shopping(recipe.id, manual.id, manual.servings)
+        .add_meal_plan_to_shopping(recipe.id, manual.id, manual.servings, false)
         .await
         .expect("add meal plan to shopping");
     assert!(

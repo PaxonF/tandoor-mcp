@@ -202,8 +202,11 @@ fn meal_plan_current_tandoor_shape() {
 
     let plan: MealPlan = serde_json::from_str(json).expect("should deserialize current meal plan");
     assert_eq!(plan.servings, 6.0);
-    assert_eq!(plan.date(), "2026-10-19");
-    assert_eq!(plan.end_date(), "2026-10-20");
+    assert_eq!(plan.date().to_string(), "2026-10-19");
+    assert_eq!(
+        plan.end_date().map(|d| d.to_string()).as_deref(),
+        Some("2026-10-20")
+    );
     assert_eq!(plan.recipe.map(|r| r.name).as_deref(), Some("Spaghetti"));
 }
 
@@ -252,6 +255,16 @@ fn cook_log_nested_recipe_shape() {
     assert_eq!(log.recipe_id(), Some(7));
     assert_eq!(log.recipe_name(), Some("Soup"));
     assert_eq!(log.servings, None);
+}
+
+#[test]
+fn cook_log_decimal_servings() {
+    // Tandoor 2.7 sends servings as a decimal
+    let json = r#"{"id": 1, "recipe": 1, "servings": 4.0, "rating": 4, "comment": null,
+        "created_at": "2026-09-14T18:06:43.799000-04:00"}"#;
+    let log: CookLog = serde_json::from_str(json).expect("should deserialize");
+    assert_eq!(log.servings, Some(4.0));
+    assert_eq!(log.date(), "2026-09-14");
 }
 
 // ── Inventory (Pantry) deserialization ────────────────────────────────────────

@@ -188,6 +188,7 @@ curl -X GET http://your-tandoor-url/api/keyword/ \
 | `TANDOOR_USERNAME`   | Username (only used when `TANDOOR_AUTH_TOKEN` is not set) | `admin`                  |
 | `TANDOOR_PASSWORD`   | Password (only used when `TANDOOR_AUTH_TOKEN` is not set) | `admin`                  |
 | `BIND_ADDR`          | Address and port for the MCP server                       | `0.0.0.0:3001`           |
+| `MCP_ALLOWED_HOSTS`  | Comma-separated Host headers to accept (unset = any)       | unset                    |
 | `RUST_LOG`           | Log level (`info`, `debug`, `trace`, …)                   | `info`                   |
 
 `TANDOOR_AUTH_TOKEN` is strongly preferred. Tandoor limits the `/api-token-auth/` login endpoint to **10 requests per day per IP**; a token bypasses this entirely.
@@ -253,12 +254,13 @@ Items are referred to by food name (e.g. `"lemons"`, plurals match) or entry ID;
 - `set_food_category` — Put foods in an aisle so they group together on the list
 ### Food & Inventory
 
-- `search_foods` — Search for foods/ingredients with fuzzy name matching
-- `update_pantry` — Mark foods on hand / not on hand and keep Tandoor's **Pantry** in sync. `available: true` sets the food's on-hand flag and adds it to the Pantry; optional `location` (default `"Pantry"`, created if new; a name containing "Freezer" is marked as a freezer), `sub_location`, `amount` (default 1), `unit` (default `"pcs"`) and `expires` (YYYY-MM-DD). A food already in the Pantry is updated (only the fields you pass), never duplicated. `available: false` clears the flag and removes its Pantry entries. Matches existing foods by exact name or plural (case-insensitive) and creates foods that don't exist yet when marked available (disable with `create_missing: false`). Optional `supermarket_category` is set on the food. On Tandoor versions without the Pantry/Inventory API only the on-hand flag changes
-- `get_inventory` — List what's in the Pantry, grouped by location and sub-location (food, amount, unit, expiry). Optional `location` and `expiring_within_days` filters
+- `search_foods` — Search for foods/ingredients with fuzzy name matching. `limit` requests a page size (Tandoor may cap it at 200); use 1-based `page` and `has_next` to retrieve more results, keeping `query` and `limit` unchanged between pages.
+- `update_food_plural` — Set a food's plural name by ID from `search_foods`; use an empty string to clear it. Other food fields and pantry status are unchanged.
+- `update_pantry` — Record what's on hand, with quantities: `"7 lb chicken breast"` (or `"7lb …"`, or `food` + `amount`/`unit`) goes into Tandoor's inventory (Tandoor 2.6+, locations like Freezer / Fridge / Pantry via `location`) and marks the food on hand. The amount sets the quantity; `add: true` adds to it. Optional `expires` (YYYY-MM-DD) and `note`; `supermarket_category` is set on new and existing foods. Without an amount only the on-hand flag changes. `available: false` (or amount 0) zeroes the quantity (only at `location` if given) and unmarks the food once nothing is left. Matches foods by exact name or plural and creates missing ones (disable with `create_missing: false`)
+- `get_inventory` — List inventory quantities (food, amount, unit, location, expiry) plus foods ticked on hand with no quantity (`on_hand_without_quantity`), optionally filtered by `food` (name contains), `location` and `expiring_within_days`
 - `find_duplicate_foods` — List foods that look like duplicates (same name apart from case, spacing, or a simple plural)
 - `merge_foods` — Merge one food into another by ID; recipes and shopping entries move to the target and the source food is **deleted**
-- `suggest_from_inventory` — Recipe suggestions from what's on hand (Pantry entries plus foods flagged on hand). `mode: "expiring"` only suggests recipes that use Pantry items expiring within `days_until_expiry` days (default 3)
+- `suggest_from_inventory` — Recipe suggestions from what's on hand (inventory entries plus foods flagged on hand). `mode: "expiring"` only suggests recipes that use inventory items expiring within `days_until_expiry` days (default 3)
 - `get_unit_conversions` — List unit conversions, optionally filtered by food ID
 
 ### Meal Planning

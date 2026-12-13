@@ -336,6 +336,16 @@ impl TandoorClient {
         query: &str,
         limit: Option<i32>,
     ) -> Result<PaginatedResponse<Food>> {
+        self.search_foods_page(query, limit, None).await
+    }
+
+    pub async fn search_foods_page(
+        &self,
+        query: &str,
+        limit: Option<i32>,
+        page: Option<u32>,
+    ) -> Result<PaginatedResponse<Food>> {
+        anyhow::ensure!(page != Some(0), "Page must be at least 1");
         let auth_header = self.get_auth_header()?;
         let mut url = format!(
             "{}/api/food/?query={}",
@@ -345,6 +355,9 @@ impl TandoorClient {
 
         if let Some(l) = limit {
             url.push_str(&format!("&page_size={l}"));
+        }
+        if let Some(page) = page {
+            url.push_str(&format!("&page={page}"));
         }
 
         tracing::debug!(
@@ -495,8 +508,10 @@ impl TandoorClient {
         ingredients: &[&StepIngredient],
     ) -> Result<()> {
         anyhow::ensure!(!ingredients.is_empty(), "No ingredients to add");
+        // Tandoor caps the group name at 32 characters
+        let name: String = recipe.name.chars().take(32).collect();
         let mut group = serde_json::json!({
-            "name": recipe.name,
+            "name": name,
             "recipe": recipe.id,
             "servings": servings
         });
@@ -529,15 +544,16 @@ impl TandoorClient {
     }
 
     /// Add a meal plan's recipe to the shopping list, linked to the plan, skipping
-    /// pantry items.
+    /// pantry items unless `include_on_hand`.
     pub async fn add_meal_plan_to_shopping(
         &self,
         recipe_id: i32,
         meal_plan_id: i32,
         servings: f64,
+        include_on_hand: bool,
     ) -> Result<()> {
         let recipe = self.get_recipe(recipe_id).await?;
-        let (ingredients, _) = shopping_ingredients(&recipe, false);
+        let (ingredients, _) = shopping_ingredients(&recipe, include_on_hand);
         if ingredients.is_empty() {
             return Ok(());
         }
@@ -757,8 +773,22 @@ impl TandoorClient {
 
     /// Every object of a resource, following pagination.
     pub async fn api_list_all(&self, resource: &str) -> Result<Vec<serde_json::Value>> {
+        self.api_list_all_query(resource, &[]).await
+    }
+
+    /// Every object of a resource matching the query parameters, following pagination.
+    pub async fn api_list_all_query(
+        &self,
+        resource: &str,
+        query: &[(&str, String)],
+    ) -> Result<Vec<serde_json::Value>> {
         let auth_header = self.get_auth_header()?;
-        let mut url = Some(format!("{}/api/{resource}/?page_size=100", self.base_url));
+        let mut first = reqwest::Url::parse(&format!("{}/api/{resource}/", self.base_url))?;
+        first
+            .query_pairs_mut()
+            .append_pair("page_size", "100")
+            .extend_pairs(query.iter().map(|(k, v)| (*k, v.as_str())));
+        let mut url = Some(first.to_string());
         let mut items = Vec::new();
 
         while let Some(page_url) = url {
@@ -1106,6 +1136,25 @@ impl TandoorClient {
 
         let meal_plan = response.json().await?;
         Ok(meal_plan)
+    }
+
+    /// The user's "add meal plans to the shopping list automatically" setting.
+    pub async fn mealplan_autoadd_shopping(&self) -> Result<bool> {
+        let auth_header = self.get_auth_header()?;
+        let url = format!("{}/api/user-preference/", self.base_url);
+        let response = self
+            .client
+            .get(&url)
+            .header("Authorization", auth_header)
+            .send()
+            .await?;
+        let response = error_for_status(response, "Failed to get user preferences").await?;
+        let prefs: serde_json::Value = response.json().await?;
+        // A list with the requesting user's preferences (older versions: one object)
+        let prefs = prefs.get(0).unwrap_or(&prefs);
+        Ok(prefs["mealplan_autoadd_shopping"]
+            .as_bool()
+            .unwrap_or(false))
     }
 
     pub async fn get_meal_plan(&self, plan_id: i32) -> Result<MealPlan> {
