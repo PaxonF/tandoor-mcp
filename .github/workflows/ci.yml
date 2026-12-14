@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 env:
   CARGO_TERM_COLOR: always
@@ -37,7 +36,10 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Unit tests (no network/Docker required)
-        run: cargo test --test test_types -- --test-threads=1
+        run: cargo test --lib --bins --test test_types -- --test-threads=1
+
+      - name: Doc tests
+        run: cargo test --doc
 
   # Full integration tests against a live Tandoor instance
   integration-test:
@@ -128,15 +130,12 @@ jobs:
             -c "exec(open('/tmp/ci_tandoor_setup.py').read())" | grep '^tda_' | tail -1)
           if [ -z "$TOKEN" ]; then echo "Failed to create a Tandoor API token"; exit 1; fi
           echo "::add-mask::$TOKEN"
-          echo "TANDOOR_AUTH_TOKEN=$TOKEN" >> $GITHUB_ENV
+          echo "TANDOOR_AUTH_TOKEN=$TOKEN" >> "$GITHUB_ENV"
 
       - name: Run integration tests
         env:
           TANDOOR_BASE_URL: http://localhost:8080
-        run: |
-          cargo test --no-fail-fast -- --test-threads=1 --skip test_types 2>&1 | tee test-output.txt
-          # Integration tests can be flaky due to rate limits; warn but don't fail CI
-          exit 0
+        run: cargo test --tests --no-fail-fast -- --test-threads=1
 
   # Security audit — informational only, never blocks CI
   security:
@@ -177,7 +176,18 @@ jobs:
         with:
           context: .
           file: ./Dockerfile
+          target: runtime
           push: false
           tags: mcp-tandoor:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Build Home Assistant image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile
+          target: ha
+          push: false
+          tags: mcp-tandoor-ha:ci
+          cache-from: type=gha

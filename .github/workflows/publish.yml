@@ -10,11 +10,29 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  # Supervisor pulls `image:<config.yaml version>`, so a tag that doesn't match the
+  # Home Assistant app version would publish an image nobody installs.
+  check-version:
+    runs-on: ubuntu-latest
+    if: github.ref_type == 'tag'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches tandoor_mcp/config.yaml version
+        run: |
+          version=$(sed -n 's/^version: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' tandoor_mcp/config.yaml)
+          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match tandoor_mcp/config.yaml version ${version}"
+            exit 1
+          fi
+
   # Each platform builds on its own native runner (arm64 under QEMU took ~27 min)
   # and is pushed by digest; the merge job combines them into one multi-arch tag.
   # Two images come out of the same build: the default non-root image and the
   # Home Assistant app image (`-ha`, Dockerfile target `ha`, runs as root).
   build:
+    needs: check-version
+    # Runs when check-version is skipped (branch pushes) but not when it fails
+    if: ${{ !failure() && !cancelled() }}
     strategy:
       fail-fast: true
       matrix:
@@ -109,6 +127,7 @@ jobs:
   merge:
     runs-on: ubuntu-latest
     needs: build
+    if: ${{ !failure() && !cancelled() }}
     strategy:
       matrix:
         include:
