@@ -57,7 +57,9 @@ const MEAL_PLAN_ANY_DATE: &str = "from_date=1900-01-01&to_date=9999-12-31";
 /// client.authenticate("username".to_string(), "password".to_string()).await?;
 ///
 /// // Search recipes
-/// let recipes = client.search_recipes(Some("pasta"), Some(10)).await?;
+/// let recipes = client
+///     .search_recipes(Some("pasta"), Some(10), None, None, None, None, None)
+///     .await?;
 ///
 /// // Get recipe details  
 /// if let Some(recipe) = recipes.results.first() {
