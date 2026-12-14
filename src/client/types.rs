@@ -18,7 +18,7 @@
 //! - [`Recipe`] maps "created_at"/"updated_at" to "created"/"updated" fields
 //! - Many fields are optional to handle varying API response formats
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 /// OAuth2 authentication token response from Tandoor.
@@ -392,22 +392,28 @@ pub struct ShoppingFood {
     pub supermarket_category: Option<serde_json::Value>,
 }
 
+/// The recipe on a meal plan (Tandoor sends a recipe overview; only these are needed).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MealPlanRecipe {
+    pub id: i32,
+    pub name: String,
+}
+
+/// A meal plan as Tandoor 2.x returns it: `from_date`/`to_date` datetimes replaced the
+/// old `date`, and `servings` is a decimal.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MealPlan {
     pub id: i32,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
-    pub recipe: Option<Recipe>,
-    /// Tandoor stores servings as a decimal (e.g. `2.0`)
+    pub recipe: Option<MealPlanRecipe>,
     pub servings: f64,
     #[serde(default)]
     pub note: Option<String>,
-    /// Start as a local datetime, e.g. `2026-10-19T12:00:00-04:00`
-    pub from_date: String,
-    /// End as a local datetime; equals `from_date` for single-day plans
+    pub from_date: DateTime<FixedOffset>,
     #[serde(default)]
-    pub to_date: Option<String>,
+    pub to_date: Option<DateTime<FixedOffset>>,
     pub meal_type: MealType,
     #[serde(default)]
     pub created_by: serde_json::Value,
@@ -416,20 +422,17 @@ pub struct MealPlan {
 }
 
 impl MealPlan {
-    /// Start date as `YYYY-MM-DD`, in the Tandoor server's timezone.
-    pub fn date(&self) -> &str {
-        local_date(&self.from_date)
+    /// The day the plan is for, in Tandoor's local time.
+    pub fn date(&self) -> NaiveDate {
+        self.from_date.date_naive()
     }
 
-    /// End date as `YYYY-MM-DD`, falling back to the start date.
-    pub fn end_date(&self) -> &str {
-        self.to_date.as_deref().map_or(self.date(), local_date)
+    /// The last day, when the plan spans more than one day.
+    pub fn end_date(&self) -> Option<NaiveDate> {
+        self.to_date
+            .map(|d| d.date_naive())
+            .filter(|d| *d != self.date())
     }
-}
-
-/// The `YYYY-MM-DD` prefix of a local ISO-8601 datetime (no timezone conversion).
-fn local_date(datetime: &str) -> &str {
-    datetime.get(..10).unwrap_or(datetime)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -438,18 +441,17 @@ pub struct MealType {
     pub name: String,
     #[serde(default)]
     pub order: i32,
-    /// Hex color; null when none was picked in Tandoor
-    pub color: Option<String>,
-    /// Default time of day (HH:MM:SS), if set
     #[serde(default)]
-    pub time: Option<String>,
-    /// Not returned by current Tandoor versions
+    pub color: Option<String>,
     #[serde(default)]
     pub default: bool,
     #[serde(default)]
     pub created_by: serde_json::Value,
     #[serde(default)]
     pub icon: Option<String>,
+    /// Default time of day for this meal ("HH:MM:SS"), if set
+    #[serde(default)]
+    pub time: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -457,8 +459,9 @@ pub struct CookLog {
     pub id: i32,
     /// Recipe ID (current Tandoor) or a nested recipe object (older versions)
     pub recipe: serde_json::Value,
+    /// Decimal in current Tandoor (e.g. `4.0`)
     #[serde(default)]
-    pub servings: Option<i32>,
+    pub servings: Option<f64>,
     #[serde(default)]
     pub rating: Option<i32>,
     #[serde(default)]
@@ -487,6 +490,11 @@ impl CookLog {
     pub fn date(&self) -> &str {
         local_date(&self.created_at)
     }
+}
+
+/// The `YYYY-MM-DD` prefix of a local ISO-8601 datetime (no timezone conversion).
+fn local_date(datetime: &str) -> &str {
+    datetime.get(..10).unwrap_or(datetime)
 }
 
 #[derive(Debug, Serialize, Deserialize)]
